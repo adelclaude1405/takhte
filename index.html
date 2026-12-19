@@ -5,10 +5,6 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <title>تختهٔ هوشمند</title>
 <meta name="claude:search" content="A full-screen smart whiteboard for teaching math in class, with pen, highlighter, eraser, typed text, resizable shapes, ruler, protractor, curtain and laser pointer, plus modes that shrink finger handwriting. The teacher can load a PDF or photo, crop a question or figure, and get it enlarged on a fresh page to solve it. A slim toolbar sits at the bottom; pages can be saved as screenshots, exported to PDF or saved as a session file. Persian interface; also called an interactive whiteboard or digital blackboard.">
-<link rel="manifest" href="manifest.webmanifest">
-<meta name="theme-color" content="#1e3a8a">
-<link rel="icon" href="icon-192.png">
-<link rel="apple-touch-icon" href="icon-192.png">
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/vazirmatn@33.0.3/Vazirmatn-font-face.css">
 <style>
 :root{color-scheme:light;--blue:#2563eb}
@@ -138,6 +134,13 @@ body.collapsed #flowNl{bottom:calc(10px + env(safe-area-inset-bottom))}
 body.drawing #flowNl{opacity:.25;pointer-events:none}
 #vmsg{position:absolute;inset:0;display:none;place-items:center;color:#e2e8f0;font-size:15px}
 #vmsg.on{display:grid}
+#imgDone{position:fixed;top:calc(10px + env(safe-area-inset-top));left:50%;transform:translateX(-50%);z-index:12;display:none;align-items:center;gap:6px;background:#111827;color:#fff;border-radius:14px;padding:5px 6px 5px 12px;box-shadow:0 6px 20px rgba(0,0,0,.3);font-size:13.5px;white-space:nowrap;max-width:calc(100vw - 12px)}
+body.img-on #imgDone{display:flex}
+body.img-on.qwin #imgDone,body.img-on.recording #imgDone{top:calc(62px + env(safe-area-inset-top))}
+#imgDone span{opacity:.8;padding-inline-end:4px}
+#imgDone button{border:0;border-radius:10px;height:36px;padding:0 12px;font-size:13.5px;cursor:pointer;background:#374151;color:#fff}
+#imgDone button.ok{background:#16a34a}
+@media (max-width:440px){#imgDone span{display:none}#imgDone{padding-left:6px}}
 </style>
 </head>
 <body>
@@ -163,6 +166,7 @@ body.drawing #flowNl{opacity:.25;pointer-events:none}
 </div><canvas id="zwc"></canvas></div>
 <div id="selbar"><button data-s="edit" id="selEdit">ویرایش متن</button><button data-s="dim" id="selDim">اندازه</button><button data-s="dup">تکثیر</button><button data-s="del">حذف</button></div>
 <div id="toast"><span id="toastTxt"></span><button id="toastBtn" hidden></button></div>
+<div id="imgDone" role="toolbar" aria-label="ویرایش تصویر"><span>ویرایش تصویر</span><button id="imgRatio" title="بازگرداندن نسبت اصلی تصویر">نسبت اصلی</button><button id="imgOk" class="ok">✓ تمام</button></div>
 <div id="modal"><div class="box"><h3 id="mTitle"></h3><p id="mText"></p><input id="mInput" type="number" inputmode="numeric" hidden><div id="mFields"></div><div class="btns"><button class="bok" id="mOk"></button><button class="bno" id="mNo">انصراف</button></div></div></div>
 
 <div id="viewer">
@@ -667,7 +671,7 @@ const BOARDS = {
 const COLORS = ['ink', 'blue', 'red', 'green', 'orange', 'purple'];
 const resolveColor = (c, bk) => c === 'ink' ? BOARDS[bk].ink : (BOARDS[bk].colors[c] || c);
 const hlColor = (c, bk) => c === 'ink' ? '#ffd400' : resolveColor(c, bk);
-const PEN_PX = [2.4, 4.2, 8], HL_PX = [16, 28], ER_PX = [12, 30];
+const PEN_PX = [2.4, 4.2, 8, 1.2, 1.7, 12], HL_PX = [16, 28], ER_PX = [12, 30];
 const SHAPES = ['line', 'arrow', 'rect', 'circle', 'tri', 'rtri'];
 const SHAPE_NAMES = { line: 'خط', arrow: 'پیکان', rect: 'مستطیل', circle: 'دایره (پرگار)', tri: 'مثلث', rtri: 'مثلث قائم' };
 const BGS = [['none', 'ساده'], ['grid', 'شطرنجی'], ['dots', 'نقطه‌ای'], ['lines', 'خط‌دار'], ['axes', 'محور مختصات']];
@@ -710,7 +714,7 @@ const svg = k => `<svg viewBox="0 0 24 24">${I[k]}</svg>`;
 
 /* ================= وضعیت ================= */
 const SMOOTH_A = [1, .55, .34, .2];   // صاف کردن خط: خاموش، کم، متوسط، زیاد
-const state = { smooth: 1, pages: [], cur: 0, board: 'white', tool: 'pen', color: 'ink', penW: 1, hlW: 0, erW: 0, shape: 'line', assets: {}, zoomLock: false, txtSize: 1 };
+const state = { penFix: false, smooth: 1, pages: [], cur: 0, board: 'white', tool: 'pen', color: 'ink', penW: 1, hlW: 0, erW: 0, shape: 'line', assets: {}, zoomLock: false, txtSize: 1 };
 const TXT_SIZES = [26, 38, 56], TXT_NAMES = ['ریز', 'متوسط', 'درشت'];
 const zw = { on: false, box: null, lineH: 100, dir: 'ltr', start: 0 };
 const flow = { on: false, lvl: 1, startSx: 0, lineH: 0, z0: 1 };
@@ -722,6 +726,8 @@ let liveIds = null, action = null, laserPts = [], hover = null, penSeen = false,
 let shapeLabel = null, instLabel = null, popJustClosed = false;
 let txOpen = false, txObj = null, txAt = null, txHideId = null, txNewId = null;
 const ptrs = new Map();
+const imgTf = { id: null, cand: null, cur: null };
+let imgLabel = null;
 
 function newPage(bg) { return { id: uid(), bg: bg || 'grid', objects: [], curtain: null, view: { z: (cssW && cssW < 700) ? 2 : 1, sx: 0, sy: 0 }, undo: [], redo: [] }; }
 const page = () => state.pages[state.cur];
@@ -749,7 +755,11 @@ let bbMap = new WeakMap();
 function bb(o) { let b = bbMap.get(o); if (!b) { b = computeBB(o); bbMap.set(o, b); } return b; }
 function computeBB(o) {
   if (o.t === 'x') return textBB(o);
-  if (o.t === 'i') return { x0: o.x, y0: o.y, x1: o.x + o.w, y1: o.y + o.h };
+  if (o.t === 'i') {
+    if (!o.r) return { x0: o.x, y0: o.y, x1: o.x + o.w, y1: o.y + o.h };
+    const cx = o.x + o.w / 2, cy = o.y + o.h / 2, c = Math.abs(Math.cos(o.r)), s = Math.abs(Math.sin(o.r)), hw = (o.w * c + o.h * s) / 2, hh = (o.w * s + o.h * c) / 2;
+    return { x0: cx - hw, y0: cy - hh, x1: cx + hw, y1: cy + hh };
+  }
   const ps = o.t === 's' ? [o.p] : shapePolys(o);
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
   for (const p of ps) for (let i = 0; i < p.length; i += 2) {
@@ -899,8 +909,14 @@ function drawObj(c, o, bk) {
   if (o.t === 'x') { drawText(c, o, bk); return; }
   if (o.t === 'i') {
     const im = getImg(o.a);
-    if (im) { c.imageSmoothingEnabled = true; c.imageSmoothingQuality = 'high'; c.drawImage(im, o.x, o.y, o.w, o.h); }
-    else { c.fillStyle = 'rgba(128,128,128,.15)'; c.fillRect(o.x, o.y, o.w, o.h); }
+    c.save();
+    if (o.r) { const cx = o.x + o.w / 2, cy = o.y + o.h / 2; c.translate(cx, cy); c.rotate(o.r); c.translate(-cx, -cy); }
+    if (im) {
+      c.imageSmoothingEnabled = true; c.imageSmoothingQuality = 'high';
+      if (o.u) { const nw = im.naturalWidth, nh = im.naturalHeight, sx = Math.round(o.u[0] * nw), sy = Math.round(o.u[1] * nh), sw = Math.max(1, Math.round(o.u[2] * nw) - sx), sh = Math.max(1, Math.round(o.u[3] * nh) - sy); c.drawImage(im, sx, sy, sw, sh, o.x, o.y, o.w, o.h); }
+      else c.drawImage(im, o.x, o.y, o.w, o.h);
+    } else { c.fillStyle = 'rgba(128,128,128,.15)'; c.fillRect(o.x, o.y, o.w, o.h); }
+    c.restore();
     return;
   }
   const col = o.hl ? hlColor(o.c, bk) : resolveColor(o.c, bk);
@@ -1085,7 +1101,8 @@ function frame() {
       ctx.beginPath(); ctx.arc(c.x + 6, c.y + 6, 9, 0, Math.PI * 2); ctx.fill(); ctx.stroke(); ctx.restore();
     }
   }
-  for (const lb of [shapeLabel, instLabel]) if (lb) pill(lb.x, lb.y, lb.text, lb.ltr);
+  drawImgOverlay();
+  for (const lb of [shapeLabel, instLabel, imgLabel]) if (lb) pill(lb.x, lb.y, lb.text, lb.ltr);
   if (state.tool === 'eraser' && hover && hover.type !== 'touch' && !gesture) {
     ctx.save(); ctx.strokeStyle = 'rgba(0,0,0,.55)'; ctx.fillStyle = 'rgba(255,255,255,.35)'; ctx.lineWidth = 1.2;
     ctx.beginPath(); ctx.arc(hover.x, hover.y, ER_PX[state.erW], 0, Math.PI * 2); ctx.fill(); ctx.stroke(); ctx.restore();
@@ -1155,6 +1172,216 @@ function redo() {
 }
 function afterChange() { sel.clear(); clampView(); invalidate(); updateUI(); scheduleSave(); }
 
+/* ================= ابزار جابه‌جایی و تغییر اندازهٔ تصویر (Transform) ================= */
+// تصویر: { t:'i', x, y, w, h, r?: چرخش (رادیان، حول مرکز), u?: پنجرهٔ برش [u0,v0,u1,v1] از فایل اصلی }
+const IMG_MIN = 24, IMG_MAX = 14000;
+const toolCursor = () => ({ pen: 'crosshair', hl: 'crosshair', eraser: 'none', select: 'default', shape: 'crosshair', laser: 'none', text: 'text' })[state.tool] || 'default';
+const imgC = o => ({ x: o.x + o.w / 2, y: o.y + o.h / 2 });
+function imgToWorld(o, lx, ly) { const a = o.r || 0, c = Math.cos(a), s = Math.sin(a), cx = o.x + o.w / 2, cy = o.y + o.h / 2; return { x: cx + lx * c - ly * s, y: cy + lx * s + ly * c }; }
+function imgToLocal(o, wx, wy) { const a = o.r || 0, c = Math.cos(a), s = Math.sin(a), dx = wx - (o.x + o.w / 2), dy = wy - (o.y + o.h / 2); return { x: dx * c + dy * s, y: -dx * s + dy * c }; }
+const normAng = a => { a = (a + Math.PI) % (2 * Math.PI); if (a < 0) a += 2 * Math.PI; return a - Math.PI; };
+function activeImg() {
+  if (!imgTf.id) return null;
+  const o = page().objects.find(q => q.id === imgTf.id && q.t === 'i');
+  if (!o) imgDeactivate();
+  return o || null;
+}
+function imgActivate(id) { textCommit(); sel.clear(); imgTf.id = id; imgTf.cand = null; document.body.classList.add('img-on'); requestFrame(); }
+function imgDeactivate() {
+  const was = !!imgTf.id; imgTf.id = null; imgTf.cand = null; imgLabel = null;
+  document.body.classList.remove('img-on');
+  if (was) requestFrame();
+}
+// نقطهٔ فعال‌سازی: همیشه گوشهٔ بالا-راستِ خود تصویر (با چرخش تصویر می‌چرخد)
+function imgDotScreen(o) {
+  const pg = page(), ins = Math.min(12 / scale(), Math.min(o.w, o.h) * .22), w = imgToWorld(o, o.w / 2 - ins, -o.h / 2 + ins);
+  if (pg.curtain && w.y >= pg.curtain.y) return null;
+  const p = toScreen(w.x, w.y);
+  if (p.x < -12 || p.y < -12 || p.x > cssW + 12 || p.y > cssH + 12) return null;
+  return p;
+}
+function imgHitDot(X, Y, pt) {
+  const os = page().objects, act = activeImg(), R = pt === 'touch' ? 24 : 15;
+  for (let i = os.length - 1; i >= 0; i--) {
+    const o = os[i]; if (o.t !== 'i' || (act && o.id === act.id)) continue;
+    const p = imgDotScreen(o); if (p && Math.hypot(p.x - X, p.y - Y) <= R) return o;
+  }
+  return null;
+}
+function imgHandles(o) {
+  const hw = o.w / 2, hh = o.h / 2, sc = scale(), P = (lx, ly) => { const w = imgToWorld(o, lx, ly); return toScreen(w.x, w.y); };
+  const hs = [['tl', -hw, -hh], ['tr', hw, -hh], ['br', hw, hh], ['bl', -hw, hh]].map(([k, x, y]) => ({ k, ...P(x, y) }));
+  if (o.w * sc >= 56) hs.push({ k: 't', ...P(0, -hh) }, { k: 'b', ...P(0, hh) });
+  if (o.h * sc >= 56) hs.push({ k: 'l', ...P(-hw, 0) }, { k: 'r', ...P(hw, 0) });
+  const a = o.r || 0, tp = P(0, -hh);
+  hs.push({ k: 'rot', x: tp.x + Math.sin(a) * 38, y: tp.y - Math.cos(a) * 38, base: tp });
+  return hs;
+}
+function imgHitHandle(o, X, Y, pt) {
+  const R = pt === 'touch' ? 24 : 16; let best = null, bd = R;
+  for (const h of imgHandles(o)) { const d = Math.hypot(h.x - X, h.y - Y) - (h.k.length === 2 || h.k === 'rot' ? 5 : 0); if (d < bd) { bd = d; best = h.k; } }
+  return best;
+}
+function imgInside(o, X, Y) { const w = toWorld(X, Y), l = imgToLocal(o, w.x, w.y); return Math.abs(l.x) <= o.w / 2 && Math.abs(l.y) <= o.h / 2; }
+// true یعنی لمس مصرف شد
+function imgDown(e) {
+  if (!state.pages.length) return false;
+  const X = e.clientX, Y = e.clientY, act = activeImg();
+  if (act) { const h = imgHitHandle(act, X, Y, e.pointerType); if (h) { imgStart(act, h, e); return true; } }
+  const d = imgHitDot(X, Y, e.pointerType);
+  if (d) { imgActivate(d.id); return true; }
+  if (act) {
+    if (imgInside(act, X, Y)) { imgStart(act, 'move', e); return true; }
+    if (e.pointerType === 'touch' && penSeen && state.penOnly) return false;
+    const w = toWorld(X, Y), tab = curtainTab();
+    if (hitInstrument(w) || (tab && ((X >= tab.x && X <= tab.x + tab.w && Y >= tab.y && Y <= tab.y + tab.h) || Math.hypot(X - tab.cx, Y - tab.cy) < 17))) return false;
+    imgTf.cand = { id: e.pointerId };   // لمس فضای خالی؛ با برداشتن انگشت، ابزار بسته می‌شود
+    return true;
+  }
+  return false;
+}
+function imgStart(o, k, e) {
+  const pg = page();
+  action = { type: 'imgTf', id: e.pointerId, k, mode: k === 'move' || k === 'rot' ? k : k.length === 2 ? 'corner' : 'side', idx: pg.objects.indexOf(o), o0: { ...o }, before: snap(pg), changed: false, start: toWorld(e.clientX, e.clientY) };
+  requestFrame();
+}
+function imgApply(e) {
+  const A = action, pg = page(), o0 = A.o0, hw = o0.w / 2, hh = o0.h / 2, w = toWorld(e.clientX, e.clientY);
+  let n;
+  if (A.mode === 'move') {
+    const dx = w.x - A.start.x, dy = w.y - A.start.y;
+    if (!A.changed && Math.hypot(dx, dy) * scale() < 4) return;
+    n = { ...o0, x: clamp(o0.x + hw + dx, 0, PW) - hw, y: Math.max(0, o0.y + hh + dy) - hh };
+  } else if (A.mode === 'rot') {
+    const cx = o0.x + hw, cy = o0.y + hh;
+    if (A.p0 === undefined) A.p0 = Math.atan2(A.start.y - cy, A.start.x - cx);
+    let a = (o0.r || 0) + Math.atan2(w.y - cy, w.x - cx) - A.p0;
+    const deg = a * 180 / Math.PI, sn = Math.round(deg / 15) * 15;
+    if (Math.abs(deg - sn) < 2.5) a = sn * Math.PI / 180;
+    a = normAng(a);
+    n = { ...o0, r: Math.abs(a) < 1e-9 ? 0 : a };
+    imgLabel = { x: e.clientX, y: e.clientY, text: faNum(Math.round((((a * 180 / Math.PI) % 360) + 360) % 360 * 10) / 10, 1) + '°' };
+  } else {
+    const l = imgToLocal(o0, w.x, w.y), c = Math.cos(o0.r || 0), s = Math.sin(o0.r || 0), free = e.shiftKey || e.altKey;
+    let ax, ay, nw = o0.w, nh = o0.h, ox, oy;
+    if (A.mode === 'corner') {
+      // گوشه: تغییر اندازهٔ هم‌نسبت (بدون اعوجاج)، گوشهٔ روبه‌رو ثابت می‌ماند؛ با Shift/Alt آزاد
+      const sx = A.k.includes('r') ? 1 : -1, sy = A.k.includes('b') ? 1 : -1; ax = -sx * hw; ay = -sy * hh;
+      const vx = (l.x - ax) * sx, vy = (l.y - ay) * sy;
+      if (free) { nw = clamp(vx, IMG_MIN, IMG_MAX); nh = clamp(vy, IMG_MIN, IMG_MAX); }
+      else { const f = clamp((vx * o0.w + vy * o0.h) / (o0.w * o0.w + o0.h * o0.h), IMG_MIN / Math.min(o0.w, o0.h), IMG_MAX / Math.max(o0.w, o0.h)); nw = o0.w * f; nh = o0.h * f; }
+      ox = sx * nw / 2; oy = sy * nh / 2;
+    } else {
+      // وسط ضلع‌ها: تغییر مستقل عرض یا ارتفاع (کشیدن عمدی)
+      if (A.k === 'r') { nw = clamp(l.x + hw, IMG_MIN, IMG_MAX); ax = -hw; ay = 0; ox = nw / 2; oy = 0; }
+      else if (A.k === 'l') { nw = clamp(hw - l.x, IMG_MIN, IMG_MAX); ax = hw; ay = 0; ox = -nw / 2; oy = 0; }
+      else if (A.k === 'b') { nh = clamp(l.y + hh, IMG_MIN, IMG_MAX); ax = 0; ay = -hh; ox = 0; oy = nh / 2; }
+      else { nh = clamp(hh - l.y, IMG_MIN, IMG_MAX); ax = 0; ay = hh; ox = 0; oy = -nh / 2; }
+    }
+    const aw = imgToWorld(o0, ax, ay), cx = aw.x + ox * c - oy * s, cy = aw.y + ox * s + oy * c;
+    n = { ...o0, x: cx - nw / 2, y: cy - nh / 2, w: nw, h: nh };
+    const f1 = Math.round(nw / o0.w * 100), f2 = Math.round(nh / o0.h * 100);
+    imgLabel = { x: e.clientX, y: e.clientY, text: A.mode === 'corner' && !free ? faNum(f1) + '٪' : `عرض ${faNum(f1)}٪ · ارتفاع ${faNum(f2)}٪` };
+  }
+  pg.objects[A.idx] = n; A.changed = true; invalidate();
+}
+// چندلمسی: با دو انگشت روی تصویرِ فعال، هم‌زمان جابه‌جایی، بزرگ/کوچک‌کردن و چرخش
+function startImgGesture(A) {
+  const pg = page(), o = pg.objects[A.idx], [p1, p2] = [...ptrs.values()];
+  const w1 = toWorld(p1.x, p1.y), w2 = toWorld(p2.x, p2.y);
+  gesture = { kind: 'img', idx: A.idx, before: A.before, changed: A.changed, o0: { ...o }, d0: Math.hypot(w2.x - w1.x, w2.y - w1.y) || 1, a0: Math.atan2(w2.y - w1.y, w2.x - w1.x), m0: { x: (w1.x + w2.x) / 2, y: (w1.y + w2.y) / 2 } };
+  action = null; imgLabel = null;
+}
+function updateImgGesture() {
+  const [a, b] = [...ptrs.values()]; if (!b) return;
+  const G = gesture, pg = page(), o0 = G.o0, w1 = toWorld(a.x, a.y), w2 = toWorld(b.x, b.y);
+  const lo = Math.max(IMG_MIN / Math.min(o0.w, o0.h), .02), hi = Math.max(lo, IMG_MAX / Math.max(o0.w, o0.h));
+  const s = clamp(Math.hypot(w2.x - w1.x, w2.y - w1.y) / G.d0, lo, hi), da = Math.atan2(w2.y - w1.y, w2.x - w1.x) - G.a0;
+  const m = { x: (w1.x + w2.x) / 2, y: (w1.y + w2.y) / 2 }, c0 = { x: o0.x + o0.w / 2, y: o0.y + o0.h / 2 };
+  const vx = (c0.x - G.m0.x) * s, vy = (c0.y - G.m0.y) * s, cs = Math.cos(da), sn = Math.sin(da);
+  const cx = m.x + vx * cs - vy * sn, cy = m.y + vx * sn + vy * cs, w = o0.w * s, h = o0.h * s;
+  pg.objects[G.idx] = { ...o0, x: cx - w / 2, y: cy - h / 2, w, h, r: (o0.r || 0) + da };
+  G.changed = true; invalidate();
+}
+function endGesture() {
+  const G = gesture; gesture = null;
+  if (!G || G.kind !== 'img') return;
+  const pg = page(), o = pg.objects[G.idx];
+  if (G.changed && o && o.t === 'i') { const a = normAng(o.r || 0); pg.objects[G.idx] = { ...o, r: Math.abs(a) < 1e-9 ? 0 : a }; pushUndo(pg, G.before); scheduleSave(); }
+  invalidate(); updateUI();
+}
+// ---- ظاهر: نقطه‌ها و کادر انتخاب حرفه‌ای ----
+function drawImgOverlay() {
+  const pg = page(), act = activeImg();
+  const hide = action && ['stroke', 'erase', 'shape', 'lasso', 'imgTf', 'move', 'scale'].includes(action.type);
+  if (!hide) for (const o of pg.objects) {
+    if (o.t !== 'i' || (act && o.id === act.id)) continue;
+    const p = imgDotScreen(o); if (!p) continue;
+    ctx.save(); ctx.shadowColor = 'rgba(0,0,0,.35)'; ctx.shadowBlur = 5; ctx.fillStyle = 'rgba(37,99,235,.92)';
+    ctx.beginPath(); ctx.arc(p.x, p.y, 5.5, 0, Math.PI * 2); ctx.fill();
+    ctx.shadowBlur = 0; ctx.strokeStyle = '#fff'; ctx.lineWidth = 2; ctx.stroke(); ctx.restore();
+  }
+  if (act) drawImgFrame(act);
+}
+function drawImgFrame(o) {
+  const hw = o.w / 2, hh = o.h / 2, P = (lx, ly) => { const w = imgToWorld(o, lx, ly); return toScreen(w.x, w.y); };
+  const q = [P(-hw, -hh), P(hw, -hh), P(hw, hh), P(-hw, hh)], hs = imgHandles(o), rot = hs.find(h => h.k === 'rot'), ang = o.r || 0;
+  ctx.save(); ctx.lineJoin = 'round'; ctx.lineCap = 'round';
+  ctx.beginPath(); ctx.moveTo(q[0].x, q[0].y); for (let i = 1; i < 4; i++) ctx.lineTo(q[i].x, q[i].y); ctx.closePath();
+  ctx.fillStyle = 'rgba(37,99,235,.05)'; ctx.fill();
+  ctx.strokeStyle = 'rgba(255,255,255,.9)'; ctx.lineWidth = 4; ctx.stroke();
+  ctx.strokeStyle = '#2563eb'; ctx.lineWidth = 1.8; ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(rot.base.x, rot.base.y); ctx.lineTo(rot.x, rot.y);
+  ctx.strokeStyle = 'rgba(255,255,255,.9)'; ctx.lineWidth = 4; ctx.stroke(); ctx.strokeStyle = '#2563eb'; ctx.lineWidth = 1.8; ctx.stroke();
+  for (const h of hs) {
+    ctx.save(); ctx.shadowColor = 'rgba(0,0,0,.3)'; ctx.shadowBlur = 5;
+    if (h.k === 'rot') {
+      ctx.fillStyle = '#16a34a'; ctx.beginPath(); ctx.arc(h.x, h.y, 13, 0, Math.PI * 2); ctx.fill(); ctx.shadowBlur = 0;
+      ctx.strokeStyle = '#fff'; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(h.x, h.y, 6, -Math.PI * .15, Math.PI * 1.35); ctx.stroke();
+      const ex = h.x + 6 * Math.cos(-Math.PI * .15), ey = h.y + 6 * Math.sin(-Math.PI * .15);
+      ctx.beginPath(); ctx.moveTo(ex - 4, ey - 2); ctx.lineTo(ex, ey); ctx.lineTo(ex + 1, ey - 4.5); ctx.stroke();
+    } else if (h.k.length === 2) {
+      ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(h.x, h.y, 8.5, 0, Math.PI * 2); ctx.fill(); ctx.shadowBlur = 0;
+      ctx.strokeStyle = '#2563eb'; ctx.lineWidth = 2.4; ctx.stroke();
+    } else {
+      const hz = h.k === 't' || h.k === 'b'; ctx.translate(h.x, h.y); ctx.rotate(ang);
+      rr(ctx, hz ? -11 : -4, hz ? -4 : -11, hz ? 22 : 8, hz ? 8 : 22, 4); ctx.fillStyle = '#fff'; ctx.fill(); ctx.shadowBlur = 0;
+      ctx.strokeStyle = '#2563eb'; ctx.lineWidth = 2; ctx.stroke();
+    }
+    ctx.restore();
+  }
+  ctx.restore();
+}
+function imgCursorAt(X, Y) {
+  const act = activeImg();
+  if (act) {
+    const h = imgHitHandle(act, X, Y, 'mouse');
+    if (h === 'rot') return 'grab';
+    if (h) {
+      const hs = imgHandles(act).find(q => q.k === h), cn = imgC(act), cs = toScreen(cn.x, cn.y);
+      const ang = Math.atan2(hs.y - cs.y, hs.x - cs.x) * 180 / Math.PI, i = ((Math.round(ang / 45) % 4) + 4) % 4;
+      return ['ew-resize', 'nwse-resize', 'ns-resize', 'nesw-resize'][i];
+    }
+    if (imgInside(act, X, Y)) return 'move';
+  }
+  return imgHitDot(X, Y, 'mouse') ? 'pointer' : null;
+}
+function imgHoverCursor(e) {
+  if (e.pointerType === 'touch' || !state.pages.length) return;
+  const c = imgCursorAt(e.clientX, e.clientY);
+  if (c !== imgTf.cur) { imgTf.cur = c; cv.style.cursor = c || toolCursor(); }
+}
+// بازگرداندن نسبت اصلی تصویر (پس از کشیدن عمدی عرض/ارتفاع)
+function imgRatio() {
+  const o = activeImg(); if (!o) return; const im = getImg(o.a); if (!im) return;
+  const u = o.u || [0, 0, 1, 1], nr = (im.naturalHeight * (u[3] - u[1])) / (im.naturalWidth * (u[2] - u[0]));
+  const pg = page(), i = pg.objects.indexOf(o), c = imgC(o), h = clamp(o.w * nr, IMG_MIN, IMG_MAX);
+  if (Math.abs(h - o.h) < .5) { toast('تصویر همین حالا در نسبت اصلی است'); return; }
+  pushUndo(pg); pg.objects[i] = { ...o, h, y: c.y - h / 2 }; invalidate(); scheduleSave(); updateUI();
+}
+$('#imgOk').addEventListener('click', imgDeactivate);
+$('#imgRatio').addEventListener('click', imgRatio);
+
 /* ================= ورودی اشاره‌گر ================= */
 function setDrawing(on) {
   clearTimeout(setDrawing.t);
@@ -1169,7 +1396,7 @@ const gridSnap = (p, px = 9) => {
 };
 const ZMAX = 15;   // حداکثر بزرگ‌نمایی: ۱۵ برابر
 const zMax = () => flow.on ? Math.max(ZMAX, FLOW_S[2] * W / Math.max(cssW, 1) * 1.6) : ZMAX;
-const penWidth = () => PEN_PX[state.penW] * W / (flow.on ? 1700 : Math.max(cssW, 900));
+const penWidth = () => PEN_PX[state.penW] * W / (flow.on ? 1700 : Math.max(cssW, 900)) / (state.penFix && !flow.on && !zw.on ? V().z : 1);
 const hlWidth = () => HL_PX[state.hlW] * W / Math.max(cssW, 900);
 
 cv.addEventListener('contextmenu', e => e.preventDefault());
@@ -1186,7 +1413,8 @@ setInterval(() => {
   if (action && !downPtrs.has(action.id) && action.type !== 'pan') finishAction();
   if (!action && document.body.classList.contains('drawing')) setDrawing(false);
   for (const id of [...ptrs.keys()]) if (!downPtrs.has(id)) ptrs.delete(id);
-  if (gesture && ptrs.size < 2) gesture = null;
+  if (gesture && ptrs.size < 2) endGesture();
+  if (imgTf.cand && !downPtrs.has(imgTf.cand.id)) imgTf.cand = null;
 }, 1000);
 cv.addEventListener('pointerleave', e => { if (!action) { hover = null; requestFrame(); } });
 
@@ -1197,12 +1425,17 @@ function onDown(e) {
   for (const id of [...ptrs.keys()]) if (!downPtrs.has(id)) ptrs.delete(id);   // انگشت‌هایی که برداشته شده‌اند
   if (e.pointerType === 'touch') {
     ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
-    if (ptrs.size === 2) { if (action && action.type !== 'pan') revertAction(); else cancelAction(); startGesture(); return; }
+    if (ptrs.size === 2) {
+      if (action && action.type === 'imgTf') { startImgGesture(action); return; }
+      imgTf.cand = null;
+      if (action && action.type !== 'pan') revertAction(); else cancelAction(); startGesture(); return;
+    }
     if (ptrs.size > 2) return;
   }
   if (action) { if (action.id === e.pointerId || !downPtrs.has(action.id)) finishAction(); else return; }
   try { cv.setPointerCapture(e.pointerId); } catch (_) {}
   hover = { x: e.clientX, y: e.clientY, type: e.pointerType };
+  if ((e.button === 0 || e.button === -1) && imgDown(e)) return;
   if (e.button === 1 || e.button === 2 || (e.pointerType === 'touch' && penSeen && state.penOnly)) { action = { type: 'pan', id: e.pointerId, lx: e.clientX, ly: e.clientY }; return; }
   if (e.button !== 0 && e.button !== -1) return;
   const w = toWorld(e.clientX, e.clientY), pg = page();
@@ -1288,6 +1521,7 @@ function onMove(e) {
   if (!action) {
     if (e.target === cv) {
       hover = { x: e.clientX, y: e.clientY, type: e.pointerType };
+      imgHoverCursor(e);
       if (state.tool === 'laser' && e.pointerType !== 'touch') { const w = toWorld(e.clientX, e.clientY); laserPts.push({ x: w.x, y: w.y, t: performance.now(), brk: !laserPts.length }); requestFrame(); }
       else if (state.tool === 'eraser') requestFrame();
     }
@@ -1315,6 +1549,7 @@ function onMove(e) {
     case 'laser': for (const ev of evs) { const w = toWorld(ev.clientX, ev.clientY); laserPts.push({ x: w.x, y: w.y, t: performance.now() }); } requestFrame(); break;
     case 'lasso': for (const ev of evs) { const w = toWorld(ev.clientX, ev.clientY); A.pts.push(w.x, w.y); } A.travel = Math.max(A.travel, Math.hypot(e.clientX - A.sx, e.clientY - A.sy)); requestFrame(); break;
     case 'move': case 'scale': applyTransform(toWorld(e.clientX, e.clientY)); break;
+    case 'imgTf': imgApply(e); break;
     case 'shapeEdit': { const wp = toWorld(e.clientX, e.clientY); applyShapeEdit(['p1', 'p2', 'rot'].includes(A.k) || A.k.length === 2 ? wp : gridSnap(wp), e.clientX, e.clientY); break; }
     case 'curtain': { const w = toWorld(e.clientX, e.clientY); pg.curtain.y = Math.max(0, w.y - A.off); requestFrame(); break; }
     case 'instMove': { const w = toWorld(e.clientX, e.clientY); A.o.x = w.x - A.dx; A.o.y = w.y - A.dy; requestFrame(); break; }
@@ -1335,8 +1570,9 @@ function onMove(e) {
 function onUp(e, cancelled) {
   if (e.pointerType === 'touch') {
     ptrs.delete(e.pointerId);
-    if (gesture) { if (ptrs.size < 2) gesture = null; return; }
+    if (gesture) { if (ptrs.size < 2) endGesture(); return; }
   }
+  if (imgTf.cand && imgTf.cand.id === e.pointerId) { imgTf.cand = null; if (!cancelled) imgDeactivate(); return; }
   if (!action || e.pointerId !== action.id) return;
   if (cancelled && ['stroke', 'shape', 'lasso'].includes(action.type)) { action = null; shapeLabel = null; setDrawing(false); requestFrame(); return; }
   finishAction();
@@ -1378,6 +1614,7 @@ function finishAction() {
       if (!A.moved && A.editTap) { const o = pg.objects.find(q => q.id === A.editTap); if (o) { sel.clear(); textOpen(o); } }
       break;
     }
+    case 'imgTf': imgLabel = null; if (A.changed) { const o = pg.objects[A.idx]; if (o && o.t === 'i' && o.r) { const a = normAng(o.r); pg.objects[A.idx] = { ...o, r: Math.abs(a) < 1e-9 ? 0 : a }; } pushUndo(pg, A.before); scheduleSave(); } clampView(); invalidate(); break;
     case 'curtain': clampView(); scheduleSave(); break;
     case 'instRot': instLabel = null; requestFrame(); break;
     case 'textTap': { const hit = hitObject(A.w, 6); if (hit && hit.t === 'x') textOpen(hit); else textOpen(null, A.w); break; }
@@ -1401,6 +1638,7 @@ function startGesture() {
   gesture = { d: Math.hypot(a.x - b.x, a.y - b.y) || 1, z0: V().z, wm: toWorld(mx, my) };
 }
 function updateGesture() {
+  if (gesture.kind === 'img') { updateImgGesture(); return; }
   const [a, b] = [...ptrs.values()]; if (!b) return;
   const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2, d = Math.hypot(a.x - b.x, a.y - b.y), v = V();
   if (!state.zoomLock) v.z = clamp(gesture.z0 * d / gesture.d, ZMIN, zMax());
@@ -1509,7 +1747,8 @@ function hitObject(w, tolPx) {
   for (let i = os.length - 1; i >= 0; i--) {
     const o = os[i], b = bb(o), m = 10 * u;
     if (w.x < b.x0 - m || w.x > b.x1 + m || w.y < b.y0 - m || w.y > b.y1 + m) continue;
-    if (o.t === 'i' || o.t === 'x') return o;
+    if (o.t === 'i') { if (!o.r) return o; const l = imgToLocal(o, w.x, w.y); if (Math.abs(l.x) <= o.w / 2 + m && Math.abs(l.y) <= o.h / 2 + m) return o; continue; }
+    if (o.t === 'x') return o;
     const tol = o.w / 2 + (tolPx || 9) * u;
     for (const p of (o.t === 's' ? [o.p] : shapePolys(o))) {
       if (p.length === 2) { if (Math.hypot(w.x - p[0], w.y - p[1]) < tol) return o; continue; }
@@ -1793,7 +2032,7 @@ function textHandler(a) { state.txtSize = +a.split(':')[1]; scheduleSave(); refr
 /* ================= صفحه‌ها ================= */
 function gotoPage(i) {
   textCommit(); cancelAction(); shrinkFlush(); shrink.cur = null; i = clamp(i, 0, state.pages.length - 1);
-  sel.clear(); laserPts = []; state.cur = i; if (zw.on) { zw.box = null; zwPlace(); } if (flow.on) flowSetZoom(); clampView(); invalidate(); updateUI(); scheduleSave();
+  sel.clear(); imgDeactivate(); laserPts = []; state.cur = i; if (zw.on) { zw.box = null; zwPlace(); } if (flow.on) flowSetZoom(); clampView(); invalidate(); updateUI(); scheduleSave();
 }
 function addPage(after) { const pg = newPage(page() ? page().bg : 'grid'); state.pages.splice(after + 1, 0, pg); gotoPage(after + 1); }
 async function deletePage() {
@@ -1848,7 +2087,7 @@ $('#fab').addEventListener('click', () => document.body.classList.remove('collap
 
 function setTool(t) {
   textCommit(); cancelAction(); shrinkFlush(); state.tool = t; sel.clear(); hover = null;
-  cv.style.cursor = { pen: 'crosshair', hl: 'crosshair', eraser: 'none', select: 'default', shape: 'crosshair', laser: 'none', text: 'text' }[t] || 'default';
+  imgDeactivate(); imgTf.cur = null; cv.style.cursor = toolCursor();
   updateUI(); requestFrame(); scheduleSave();
 }
 function updateUI() {
@@ -1892,13 +2131,15 @@ function stylePopHTML() {
   let h = '<div class="ptitle">رنگ</div><div class="prow">';
   for (const k of COLORS) h += `<button class="sw ${state.color === k ? 'sel' : ''}" data-a="c:${k}" style="background:${hl ? hlColor(k, bk) : resolveColor(k, bk)}" aria-label="رنگ"></button>`;
   h += `</div><div class="ptitle">${hl ? 'ضخامت ماژیک' : 'ضخامت قلم'}</div><div class="prow">`;
-  (hl ? HL_PX : PEN_PX).forEach((w, i) => { h += `<button class="wbtn ${(hl ? state.hlW : state.penW) === i ? 'sel' : ''}" data-a="w:${i}" aria-label="ضخامت ${fa(i + 1)}"><i style="height:${Math.min(w, 18)}px;${hl ? 'opacity:.45' : ''}"></i></button>`; });
+  (hl ? HL_PX.map((w, i) => [w, i]) : PEN_PX.map((w, i) => [w, i]).sort((a, b) => a[0] - b[0])).forEach(([w, i]) => { h += `<button class="wbtn ${(hl ? state.hlW : state.penW) === i ? 'sel' : ''}" data-a="w:${i}" aria-label="ضخامت ${fa(i + 1)}"><i style="height:${Math.min(w, 18)}px;${hl ? 'opacity:.45' : ''}"></i></button>`; });
   h += '</div><div class="ptitle">صاف کردن لرزش خط</div><div class="prow">' + ['خاموش', 'کم', 'متوسط', 'زیاد'].map((t, i) => `<button class="chip ${state.smooth === i ? 'sel' : ''}" data-a="sm:${i}">${t}</button>`).join('');
+  if (!hl) h += `</div><div class="ptitle">ضخامت هنگام زوم</div><div class="prow"><button class="chip ${state.penFix ? 'sel' : ''}" data-a="fx:1">${state.penFix ? '✓ ' : ''}ضخامت ثابت روی صفحه با زوم</button>`;
   return h + '</div>';
 }
 function styleHandler(a) {
   const [k, v] = a.split(':');
   if (k === 'sm') { state.smooth = +v; refreshPop(stylePopHTML()); scheduleSave(); return; }
+  if (k === 'fx') { state.penFix = !state.penFix; refreshPop(stylePopHTML()); scheduleSave(); toast(state.penFix ? 'ضخامت قلم با زوم روی صفحه یکسان می‌ماند' : 'ضخامت قلم مثل قبل با زوم بزرگ و کوچک می‌شود'); return; }
   if (k === 'c') { state.color = v; if (!['pen', 'hl', 'shape', 'text'].includes(state.tool)) setTool('pen'); if (txOpen) textStyle(); }
   else if (state.tool === 'hl') state.hlW = +v; else state.penW = +v;
   updateUI(); refreshPop(stylePopHTML()); scheduleSave();
@@ -2055,7 +2296,7 @@ async function recStart(withMic) {
       if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) throw new Error('nomd');
       mic = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
     } catch (err) {
-      micNote = !window.isSecureContext ? 'این فایل از حافظهٔ گوشی باز شده و Chrome اجازهٔ میکروفون نمی‌دهد؛ فیلم بی‌صدا ضبط می‌شود. برای ضبط صدا، تخته را از نسخهٔ GitHub باز کنید.' : (err && err.name === 'NotAllowedError' ? 'اجازهٔ میکروفون داده نشد؛ فیلم بی‌صدا ضبط می‌شود. از تنظیمات سایت در Chrome اجازه بدهید.' : 'میکروفون در دسترس نیست؛ فیلم بی‌صدا ضبط می‌شود');
+      micNote = 'میکروفون در دسترس نیست؛ فیلم بی‌صدا ضبط می‌شود';
     }
   }
   let stream;
@@ -2167,7 +2408,7 @@ function serialize() {
   const pages = state.pages.map(p => { p.objects.forEach(o => { if (o.t === 'i') used.add(o.a); }); return { id: p.id, bg: p.bg, objects: p.objects, curtain: p.curtain, view: p.view, src: p.src || null }; });
   const assets = {}; for (const id of used) if (state.assets[id]) assets[id] = state.assets[id];
   return { app: 'takhte-hooshmand', v: 1, board: state.board, cur: state.cur, pages, assets,
-    settings: { tool: state.tool, color: state.color, penW: state.penW, hlW: state.hlW, erW: state.erW, shape: state.shape, zoomLock: state.zoomLock, penOnly: !!state.penOnly, smooth: state.smooth, zwLineH: zw.lineH, zwDir: zw.dir, shrinkF: shrink.f, flowLvl: flow.lvl, txtSize: state.txtSize } };
+    settings: { tool: state.tool, color: state.color, penW: state.penW, hlW: state.hlW, erW: state.erW, shape: state.shape, zoomLock: state.zoomLock, penOnly: !!state.penOnly, smooth: state.smooth, penFix: !!state.penFix, zwLineH: zw.lineH, zwDir: zw.dir, shrinkF: shrink.f, flowLvl: flow.lvl, txtSize: state.txtSize } };
 }
 function loadData(d) {
   if (!d || d.app !== 'takhte-hooshmand' || !Array.isArray(d.pages) || !d.pages.length) throw new Error('bad');
@@ -2175,7 +2416,7 @@ function loadData(d) {
   state.assets = d.assets || {}; for (const k in imgCache) delete imgCache[k];
   if (BOARDS[d.board]) state.board = d.board;
   const st = d.settings || {};
-  for (const k of ['color', 'penW', 'hlW', 'erW', 'shape', 'zoomLock', 'txtSize', 'penOnly', 'smooth']) if (st[k] !== undefined) state[k] = st[k];
+  for (const k of ['color', 'penW', 'hlW', 'erW', 'shape', 'zoomLock', 'txtSize', 'penOnly', 'smooth', 'penFix']) if (st[k] !== undefined) state[k] = st[k];
   if (st.flowLvl >= 0 && st.flowLvl <= 2) flow.lvl = st.flowLvl | 0;
   if (st.shrinkF > 0 && st.shrinkF < 1) shrink.f = +st.shrinkF;
   if (st.zwLineH) zw.lineH = clamp(+st.zwLineH, 40, 320); if (st.zwDir === 'rtl' || st.zwDir === 'ltr') zw.dir = st.zwDir;
@@ -2221,8 +2462,9 @@ window.addEventListener('keydown', e => {
   const mod = e.ctrlKey || e.metaKey, key = e.key.toLowerCase();
   if (mod && key === 'z' && !e.shiftKey) { e.preventDefault(); undo(); }
   else if (mod && (key === 'y' || (key === 'z' && e.shiftKey))) { e.preventDefault(); redo(); }
+  else if ((e.key === 'Delete' || e.key === 'Backspace') && imgTf.id) { const pg = page(), id = imgTf.id; pushUndo(pg); pg.objects = pg.objects.filter(o => o.id !== id); imgDeactivate(); afterChange(); }
   else if ((e.key === 'Delete' || e.key === 'Backspace') && sel.size) { const pg = page(); pushUndo(pg); pg.objects = pg.objects.filter(o => !sel.has(o.id)); afterChange(); }
-  else if (e.key === 'Escape') { closePop(); sel.clear(); requestFrame(); }
+  else if (e.key === 'Escape') { closePop(); sel.clear(); imgDeactivate(); requestFrame(); }
   else if (!mod && !e.altKey) {
     const m = { p: 'pen', h: 'hl', e: 'eraser', s: 'select', l: 'laser', t: 'text', 'ف': 'text', 'ح': 'pen', 'ا': 'hl', 'ث': 'eraser', 'س': 'select', 'م': 'laser' }[key];
     if (m) setTool(m);
@@ -2882,16 +3124,7 @@ $('#zwbar').addEventListener('click', e => {
 });
 
 /* ================= شروع ================= */
-// نسخهٔ GitHub Pages: با Service Worker بدون اینترنت هم باز می‌شود (فقط وقتی فایل manifest کنار صفحه باشد)
-function registerSW() {
-  try {
-    if (!('serviceWorker' in navigator) || location.protocol !== 'https:' && location.hostname !== 'localhost' && location.hostname !== '127.0.0.1') return;
-    if (!document.querySelector('link[rel="manifest"]')) return;
-    navigator.serviceWorker.register('sw.js').catch(() => {});
-  } catch (_) {}
-}
 async function init() {
-  registerSW();
   resize();
   let loaded = false;
   try { const d = await DB.get('session'); if (d) { loadData(d); loaded = true; } } catch (_) {}
