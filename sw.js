@@ -1,6 +1,6 @@
 // Service Worker تختهٔ هوشمند: صفحه و فونت‌ها را نگه می‌دارد تا بدون اینترنت هم باز شود.
 // هر بار با اینترنت، نسخهٔ تازه در پس‌زمینه گرفته می‌شود و دفعهٔ بعد نمایش داده می‌شود.
-const CACHE = 'takhte-v9';
+const CACHE = 'takhte-v10';
 const CORE = ['./', './index.html', './manifest.webmanifest', './icon-192.png', './icon-512.png'];
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(CORE)).then(() => self.skipWaiting()));
