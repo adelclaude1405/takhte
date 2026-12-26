@@ -223,8 +223,11 @@ const COLORS = ['ink', 'blue', 'red', 'green', 'orange', 'purple'];
 const resolveColor = (c, bk) => c === 'ink' ? BOARDS[bk].ink : (BOARDS[bk].colors[c] || c);
 const hlColor = (c, bk) => c === 'ink' ? '#ffd400' : resolveColor(c, bk);
 const PEN_PX = [2.4, 4.2, 8], HL_PX = [16, 28], ER_PX = [12, 30];
-const SHAPES = ['line', 'arrow', 'rect', 'circle', 'tri', 'rtri'];
-const SHAPE_NAMES = { line: 'خط', arrow: 'پیکان', rect: 'مستطیل', circle: 'دایره (پرگار)', tri: 'مثلث', rtri: 'مثلث قائم' };
+const SHAPES = ['line', 'arrow', 'rect', 'circle', 'tri', 'rtri', 'reg'];
+const SHAPE_NAMES = { line: 'خط', arrow: 'پیکان', rect: 'مستطیل', circle: 'دایره (پرگار)', tri: 'مثلث', rtri: 'مثلث قائم', reg: 'چندضلعی منتظم' };
+const POLY_NAMES = { 3: 'مثلث متساوی‌الاضلاع', 4: 'مربع', 5: 'پنج‌ضلعی', 6: 'شش‌ضلعی', 7: 'هفت‌ضلعی', 8: 'هشت‌ضلعی', 9: 'نه‌ضلعی', 10: 'ده‌ضلعی' };
+// زاویهٔ رأس اول تا شکل صاف روی قاعده بنشیند
+const regA0 = n => -Math.PI / 2 + (n % 2 ? 0 : Math.PI / n);
 const BGS = [['none', 'ساده'], ['grid', 'شطرنجی'], ['dots', 'نقطه‌ای'], ['lines', 'خط‌دار'], ['axes', 'محور مختصات']];
 
 /* ================= آیکون‌ها ================= */
@@ -246,7 +249,7 @@ const I = {
   down: '<path d="M6 9l6 6 6-6"/>',
   line: '<path d="M4 20L20 4"/>', arrow: '<path d="M4 20L19 5"/><path d="M11 5h8v8"/>',
   rect: '<rect x="3.5" y="6" width="17" height="12" rx="1"/>', circle: '<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r=".8" fill="currentColor"/>',
-  tri: '<path d="M12 4L21 19H3z"/>', rtri: '<path d="M4 4v15h16z"/><path d="M4 15h4v4"/>',
+  tri: '<path d="M12 4L21 19H3z"/>', reg: '<path d="M12 3.5l8.1 5.9-3.1 9.6H7l-3.1-9.6z"/>', rtri: '<path d="M4 4v15h16z"/><path d="M4 15h4v4"/>',
   ruler: '<rect x="2.5" y="8" width="19" height="8" rx="1"/><path d="M6 8v3M9.5 8v2M13 8v3M16.5 8v2M20 8v3"/>',
   prot: '<path d="M3 18a9 9 0 0 1 18 0z"/><path d="M12 18l4.5-6"/>',
   curtain: '<rect x="3.5" y="3.5" width="17" height="17" rx="2"/><path d="M3.5 12h17"/><path d="M6 16l3-2.5M10 18l5-4M15 18l4-3.3" />',
@@ -273,6 +276,7 @@ const FLOW_S = [1.3, 2, 3];   // پیکسل صفحه به ازای هر واحد
 const shrink = { on: false, f: 1 / 3, group: [], timer: null, cur: null, anim: false, hist: [], redoHist: [], groupStart: null };
 const inst = { ruler: null, prot: null };
 const sel = new Set();
+const LASER_MS = 1900;   // ماندگاری ردّ لیزر (میلی‌ثانیه)
 let liveIds = null, action = null, laserPts = [], hover = null, penSeen = false, gesture = null;
 let shapeLabel = null, instLabel = null, popJustClosed = false;
 let txOpen = false, txObj = null, txAt = null, txHideId = null, txNewId = null;
@@ -331,6 +335,11 @@ function shapePolys(o) {
     }
     case 'tri': { const mx = (x1 + x2) / 2; return [[mx, y1, x2, y2, x1, y2, mx, y1]]; }
     case 'rtri': return [[x1, y1, x1, y2, x2, y2, x1, y1]];
+    case 'reg': {
+      const n = clamp(o.n | 0 || 5, 3, 10), R = Math.hypot(x2 - x1, y2 - y1), a0 = Math.atan2(y2 - y1, x2 - x1), p = [];
+      for (let i = 0; i < n; i++) { const a = a0 + i * 2 * Math.PI / n; p.push(x1 + R * Math.cos(a), y1 + R * Math.sin(a)); }
+      p.push(p[0], p[1]); return [p];
+    }
   }
   return [];
 }
@@ -588,7 +597,7 @@ function curtainTab() {
   return { x: cssW / 2 - 62, y: Y, w: 124, h: 32, cx: cssW / 2 + 62 + 22, cy: Y + 16 };
 }
 function frame() {
-  frameReq = false; if (!cssW || !state.pages.length) return;
+  frameReq = false; try { REC.dirty = true; } catch (_) {} if (!cssW || !state.pages.length) return;
   const pg = page(), v = pg.view, s = scale(), u = 1 / s, bk = state.board;
   if (cacheDirty) renderCache();
   ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.drawImage(cache, 0, 0); ctx.direction = 'ltr';
@@ -604,16 +613,16 @@ function frame() {
   if (inst.ruler) drawRuler(ctx, inst.ruler, u);
   if (inst.prot) drawProt(ctx, inst.prot, u);
   const now = performance.now();
-  laserPts = laserPts.filter(p => now - p.t < 900);
+  laserPts = laserPts.filter(p => now - p.t < LASER_MS);
   if (laserPts.length) {
     ctx.save(); ctx.lineCap = 'round'; ctx.strokeStyle = '#ff2a2a'; ctx.shadowColor = 'rgba(255,30,30,.9)'; ctx.shadowBlur = 12 * dpr; ctx.lineWidth = 6 * u;
     for (let i = 1; i < laserPts.length; i++) {
       const p = laserPts[i]; if (p.brk) continue;
-      ctx.globalAlpha = clamp(1 - (now - p.t) / 900, 0, 1);
+      ctx.globalAlpha = clamp(1 - (now - p.t) / LASER_MS, 0, 1);
       ctx.beginPath(); ctx.moveTo(laserPts[i - 1].x, laserPts[i - 1].y); ctx.lineTo(p.x, p.y); ctx.stroke();
     }
     const L = laserPts[laserPts.length - 1];
-    ctx.globalAlpha = clamp(1 - (now - L.t) / 900, 0, 1); ctx.fillStyle = '#ff2a2a';
+    ctx.globalAlpha = clamp(1 - (now - L.t) / LASER_MS, 0, 1); ctx.fillStyle = '#ff2a2a';
     ctx.beginPath(); ctx.arc(L.x, L.y, 7 * u, 0, Math.PI * 2); ctx.fill(); ctx.restore();
   }
   // لایهٔ صفحه‌ای
@@ -1003,6 +1012,10 @@ function makeShape(a, b) {
     const len = Math.hypot(x2 - a.x, y2 - a.y), ang = Math.atan2(y2 - a.y, x2 - a.x) * 180 / Math.PI, sn = Math.round(ang / 15) * 15;
     if (Math.abs(ang - sn) < 4) { x2 = a.x + len * Math.cos(sn * Math.PI / 180); y2 = a.y + len * Math.sin(sn * Math.PI / 180); }
   }
+  if (k === 'reg') {   // از مرکز کشیده می‌شود؛ شکل صاف روی قاعده می‌نشیند
+    const n = state.polyN || 5, R = Math.hypot(b.x - a.x, b.y - a.y), a0 = regA0(n);
+    return { t: 'g', id: uid(), k, n, x1: a.x, y1: a.y, x2: a.x + R * Math.cos(a0), y2: a.y + R * Math.sin(a0), c: state.color, w: penWidth() };
+  }
   return { t: 'g', id: uid(), k, x1: a.x, y1: a.y, x2, y2, c: state.color, w: penWidth() };
 }
 function shapeText(o, x, y) {
@@ -1014,6 +1027,7 @@ function shapeText(o, x, y) {
     t = `طول ${f(Math.hypot(dx, dy))}  ·  ${faNum(Math.round(d * 10) / 10, 1)}°`;
     if (o.k === 'arrow') return { x, y, text: t, ltr: `(${f2(cx)} , ${f2(cy)})` };
   } else if (o.k === 'circle') t = `شعاع ${f(Math.hypot(dx, dy))}`;
+  else if (o.k === 'reg') { const n = o.n || 5; t = `${POLY_NAMES[n] || ''}  ·  ضلع ${f(2 * Math.hypot(dx, dy) * Math.sin(Math.PI / n))}`; }
   else t = `${f(dx)} × ${f(dy)}`;
   return { x, y, text: t };
 }
@@ -1161,6 +1175,7 @@ function shapeHandles(o) {
     return [{ k: 'p1', x: o.x1, y: o.y1 }, { k: 'p2', x: o.x2, y: o.y2 }, { k: 'rot', x: mx + nx * off, y: my + ny * off }];
   }
   if (o.k === 'circle') { const r = Math.hypot(o.x2 - o.x1, o.y2 - o.y1); return [{ k: 'r', x: o.x1 + r, y: o.y1 }]; }
+  if (o.k === 'reg') return [{ k: 'r', x: o.x2, y: o.y2 }];   // کشیدن رأس: بزرگ‌کردن و چرخاندن
   const xa = Math.min(o.x1, o.x2), xb = Math.max(o.x1, o.x2), ya = Math.min(o.y1, o.y2), yb = Math.max(o.y1, o.y2), xm = (xa + xb) / 2, ym = (ya + yb) / 2;
   return [{ k: 'tl', x: xa, y: ya }, { k: 't', x: xm, y: ya }, { k: 'tr', x: xb, y: ya }, { k: 'r', x: xb, y: ym }, { k: 'br', x: xb, y: yb }, { k: 'b', x: xm, y: yb }, { k: 'bl', x: xa, y: yb }, { k: 'l', x: xa, y: ym }];
 }
@@ -1213,6 +1228,14 @@ function applyShapeEdit(w, X, Y) {
       if (Math.abs(ang - sn) < 1.2) { x = fx + len * Math.cos(sn * Math.PI / 180); y = fy + len * Math.sin(sn * Math.PI / 180); } }
     if (A.k === 'p1') { n.x1 = x; n.y1 = y; } else { n.x2 = x; n.y2 = y; }
   } else if (o.k === 'circle') { n.x2 = w.x; n.y2 = w.y; }
+  else if (o.k === 'reg') {
+    const R = Math.hypot(w.x - o.x1, w.y - o.y1), N = o.n || 5;
+    let a = Math.atan2(w.y - o.y1, w.x - o.x1);
+    // نزدیک حالت «صاف روی قاعده» یا مضرب ۱۵ درجه می‌چسبد
+    const step = 2 * Math.PI / N, base = regA0(N), m = ((a - base) % step + step) % step;
+    if (m < .07 || step - m < .07) a = base + Math.round((a - base) / step) * step;
+    n.x2 = o.x1 + R * Math.cos(a); n.y2 = o.y1 + R * Math.sin(a);
+  }
   else if (A.k.length === 2) {
     // دستگیرهٔ گوشه: طول و عرض با یک نسبت بزرگ یا کوچک می‌شوند؛ گوشهٔ روبه‌رو ثابت می‌ماند
     const xa = Math.min(o.x1, o.x2), xb = Math.max(o.x1, o.x2), ya = Math.min(o.y1, o.y2), yb = Math.max(o.y1, o.y2);
@@ -1232,6 +1255,7 @@ function shapeDimsOf(o) {
   const r1 = n => Math.round(n * 100) / 100;
   if (o.k === 'line' || o.k === 'arrow') return { len: r1(Math.hypot(o.x2 - o.x1, o.y2 - o.y1) / G), ang: Math.round(((-Math.atan2(o.y2 - o.y1, o.x2 - o.x1) * 180 / Math.PI) + 360) % 360) };
   if (o.k === 'circle') return { r: r1(Math.hypot(o.x2 - o.x1, o.y2 - o.y1) / G) };
+  if (o.k === 'reg') return { s: r1(2 * Math.hypot(o.x2 - o.x1, o.y2 - o.y1) * Math.sin(Math.PI / (o.n || 5)) / G) };
   return { w: r1(Math.abs(o.x2 - o.x1) / G), h: r1(Math.abs(o.y2 - o.y1) / G) };
 }
 function withDims(o, v) {
@@ -1240,6 +1264,11 @@ function withDims(o, v) {
     if (!ok(v.len)) return null; const a = (isFinite(v.ang) ? v.ang : 0) * Math.PI / 180;
     n.x2 = o.x1 + v.len * G * Math.cos(a); n.y2 = o.y1 - v.len * G * Math.sin(a);
   } else if (o.k === 'circle') { if (!ok(v.r)) return null; n.x2 = o.x1 + v.r * G; n.y2 = o.y1; }
+  else if (o.k === 'reg') {
+    if (!ok(v.s)) return null; const N = o.n || 5, R = v.s * G / (2 * Math.sin(Math.PI / N));
+    const a = o.x2 === o.x1 && o.y2 === o.y1 ? regA0(N) : Math.atan2(o.y2 - o.y1, o.x2 - o.x1);
+    n.x2 = o.x1 + R * Math.cos(a); n.y2 = o.y1 + R * Math.sin(a);
+  }
   else {
     if (!ok(v.w) || !ok(v.h)) return null;
     n.x2 = o.x1 + (Math.sign(o.x2 - o.x1) || 1) * v.w * G; n.y2 = o.y1 + (Math.sign(o.y2 - o.y1) || 1) * v.h * G;
@@ -1258,6 +1287,7 @@ function makeShapeByDims(k, vals) {
   const c = toWorld(cssW / 2, cssH * .42), cx = Math.round(c.x / G) * G, cy = Math.round(c.y / G) * G;
   let base;
   if (k === 'line' || k === 'arrow' || k === 'circle') base = { x1: cx, y1: cy, x2: cx + G, y2: cy };
+  else if (k === 'reg') { const N = state.polyN || 5, a0 = regA0(N); base = { n: N, x1: cx, y1: cy, x2: cx + G * Math.cos(a0), y2: cy + G * Math.sin(a0) }; }
   else { const w = isFinite(vals.w) ? vals.w : 1, h = isFinite(vals.h) ? vals.h : 1; const x1 = cx - Math.round(w / 2) * G, y1 = cy - Math.round(h / 2) * G; base = { x1, y1, x2: x1 + G, y2: y1 + G }; }
   const o = withDims({ t: 'g', id: uid(), k, ...base, c: state.color, w: penWidth() }, vals);
   if (!o) { toast('اندازه باید عددی بزرگ‌تر از صفر باشد'); return; }
@@ -1478,18 +1508,19 @@ function eraserPopHTML() {
     `</div><div class="ptitle">کل صفحه</div><button class="chip danger" data-a="clear"><span class="ic">${svg('trash')}</span>پاک کردن کل صفحه</button>`;
 }
 function eraserHandler(a) { if (a === 'clear') { closePop(); clearPage(); return; } state.erW = +a.split(':')[1]; refreshPop(eraserPopHTML()); requestFrame(); }
-const DIM_DEF = { line: { len: 4, ang: 0 }, arrow: { len: 4, ang: 0 }, circle: { r: 2 }, rect: { w: 4, h: 3 }, tri: { w: 4, h: 3 }, rtri: { w: 4, h: 3 } };
+const DIM_DEF = { line: { len: 4, ang: 0 }, arrow: { len: 4, ang: 0 }, circle: { r: 2 }, rect: { w: 4, h: 3 }, tri: { w: 4, h: 3 }, rtri: { w: 4, h: 3 }, reg: { s: 3 } };
 function dimFields(k, vals) {
   const v = vals || DIM_DEF[k];
   if (k === 'line' || k === 'arrow') return [{ key: 'len', label: 'طول', value: v.len }, { key: 'ang', label: 'زاویه (درجه)', value: v.ang }];
   if (k === 'circle') return [{ key: 'r', label: 'شعاع', value: v.r }];
+  if (k === 'reg') return [{ key: 's', label: 'طول ضلع', value: v.s }];
   if (k === 'rect') return [{ key: 'w', label: 'طول (افقی)', value: v.w }, { key: 'h', label: 'عرض (عمودی)', value: v.h }];
   return [{ key: 'w', label: 'قاعده', value: v.w }, { key: 'h', label: 'ارتفاع', value: v.h }];
 }
 function shapePopHTML() {
   const k = state.shape;
   return '<div class="ptitle">شکل</div><div class="prow">' + SHAPES.map(q => `<button class="shp ${state.tool === 'shape' && k === q ? 'sel' : ''}" data-a="${q}" title="${SHAPE_NAMES[q]}" aria-label="${SHAPE_NAMES[q]}">${svg(q)}</button>`).join('') +
-    `</div><div class="ptitle">رسم «${SHAPE_NAMES[k]}» با اندازهٔ دقیق</div><div class="prow" style="gap:8px">` +
+    `</div>` + (k === 'reg' ? `<div class="ptitle">تعداد ضلع‌ها</div><div class="prow">${[3, 4, 5, 6, 7, 8, 9, 10].map(n => `<button class="chip ${(state.polyN || 5) === n ? 'sel' : ''}" data-a="n:${n}" title="${POLY_NAMES[n]}">${fa(n)}</button>`).join('')}</div>` : '') + `<div class="ptitle">رسم «${k === 'reg' ? POLY_NAMES[state.polyN || 5] : SHAPE_NAMES[k]}» با اندازهٔ دقیق</div><div class="prow" style="gap:8px">` +
     dimFields(k).map(f => `<label style="display:flex;align-items:center;gap:5px;font-size:13.5px">${f.label}<input class="dimIn" data-k="${f.key}" type="text" inputmode="decimal" value="${fa(f.value).replace('.', '٫')}" style="width:58px;font:inherit;font-size:16px;padding:6px;border:1px solid #d1d5db;border-radius:8px;text-align:center"></label>`).join('') +
     `<button class="chip sel" data-a="mk">رسم</button></div>
     <div class="ptitle" style="margin-bottom:0;line-height:1.8;max-width:300px">هر واحد یک خانهٔ شطرنجی است. برای رسم با دست، روی صفحه بکشید؛ بعد با دستگیره‌ها اندازه‌اش را تغییر دهید.</div>`;
@@ -1499,6 +1530,7 @@ function shapeHandler(k) {
     const vals = {}; for (const i of pop.querySelectorAll('.dimIn')) vals[i.dataset.k] = toNum(i.value);
     closePop(); makeShapeByDims(state.shape, vals); return;
   }
+  if (k.startsWith('n:')) { state.polyN = +k.slice(2); state.shape = 'reg'; setTool('shape'); refreshPop(shapePopHTML()); scheduleSave(); return; }
   state.shape = k; setTool('shape'); refreshPop(shapePopHTML());
 }
 let pgPick = null; // مجموعهٔ صفحه‌های انتخاب‌شده برای حذف گروهی
@@ -1624,6 +1656,12 @@ function recHandler(a) {
   if (k === 'start') { closePop(); recStart(v === 'mic'); }
 }
 function recPickType() {
+  // حالت کم‌حجم: WebM با VP8؛ رمزگذار نرم‌افزاری آن حجم خواسته‌شده را رعایت می‌کند (رمزگذار MP4 گوشی حجم را بیشتر می‌کند)
+  const c = ['video/mp4;codecs=avc1,opus', 'video/mp4', 'video/webm;codecs=vp8,opus', 'video/webm;codecs=vp9,opus', 'video/webm'];
+  for (const t of c) if (MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(t)) return t;
+  return '';
+}
+function recPickTypeOld() {
   const c = ['video/mp4;codecs=avc1,opus', 'video/mp4', 'video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm'];
   for (const t of c) if (MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(t)) return t;
   return '';
@@ -1640,12 +1678,24 @@ async function recStart(withMic) {
     }
   }
   let stream;
-  try { stream = cv.captureStream(REC.hq ? 30 : 15); } catch (_) { toast('ضبط در این مرورگر ممکن نیست'); if (mic) mic.getTracks().forEach(t => t.stop()); return; }
+  // فیلم از یک کپی کوچک‌تر تخته گرفته می‌شود تا حجم واقعاً پایین بماند (رمزگذار گوشی با تصویر خیلی بزرگ، حجم را بیشتر از مقدار خواسته‌شده می‌کند)
+  const fps = REC.hq ? 24 : 12, maxDim = REC.hq ? 1600 : 1280;
+  const k = Math.min(1, maxDim / Math.max(cv.width, cv.height));
+  const rc = document.createElement('canvas');
+  rc.width = Math.max(2, Math.round(cv.width * k / 2) * 2); rc.height = Math.max(2, Math.round(cv.height * k / 2) * 2);
+  const rx = rc.getContext('2d');
+  const copy = () => { try { rx.fillStyle = '#fff'; rx.fillRect(0, 0, rc.width, rc.height); rx.drawImage(cv, 0, 0, rc.width, rc.height); } catch (_) {} };
+  copy(); REC.copy = copy; REC.fps = fps;
+  // فریم فقط وقتی فرستاده می‌شود که تخته تغییر کند (و هر ثانیه یک فریم برای زمان‌های بی‌حرکت)؛
+  // وقتی حرف می‌زنید و چیزی نمی‌نویسید، تقریباً حجمی مصرف نمی‌شود
+  try { stream = rc.captureStream(0); REC.vt = stream.getVideoTracks()[0]; if (!REC.vt || typeof REC.vt.requestFrame !== 'function') { stream = rc.captureStream(fps); REC.vt = null; } } catch (_) { toast('ضبط در این مرورگر ممکن نیست'); if (mic) mic.getTracks().forEach(t => t.stop()); return; }
   if (mic) for (const t of mic.getAudioTracks()) stream.addTrack(t);
   const type = recPickType();
   // معمولی: حدود ۲۵۰ کیلوبیت در ثانیه، یعنی کمتر از ۲ مگابایت در هر دقیقه
-  const opts = { videoBitsPerSecond: REC.hq ? 440000 : 190000, audioBitsPerSecond: REC.hq ? 64000 : 32000 };
+  const opts = { videoBitsPerSecond: REC.hq ? 700000 : 380000, audioBitsPerSecond: REC.hq ? 64000 : 40000 };
   if (type) opts.mimeType = type;
+  // هر ۲ ثانیه یک فریم کامل (کلیدی)، تا بشود فیلم را جلو و عقب برد
+  opts.videoKeyFrameIntervalDuration = 2000;
   let mr;
   try { mr = new MediaRecorder(stream, opts); } catch (_) { try { mr = new MediaRecorder(stream); } catch (e2) { toast('ضبط در این مرورگر ممکن نیست'); if (mic) mic.getTracks().forEach(t => t.stop()); return; } }
   REC.type = mr.mimeType || type || 'video/webm'; REC.ext = /mp4/.test(REC.type) ? 'mp4' : 'webm';
@@ -1654,9 +1704,16 @@ async function recStart(withMic) {
   mr.onstop = recSave;
   mr.start(1000);
   // تخته فقط هنگام تغییر نقاشی می‌شود؛ برای فیلم یکنواخت، مرتب فریم تازه می‌سازیم
-  REC.tick = setInterval(requestFrame, 100);
+  REC.dirty = true; REC.lastF = 0;
+  REC.tick = setInterval(() => {
+    const now = performance.now();
+    if (REC.vt) {
+      if (REC.dirty || now - REC.lastF > 500) { REC.copy(); REC.vt.requestFrame(); REC.dirty = false; REC.lastF = now; }
+    } else { requestFrame(); REC.copy(); }
+  }, Math.round(1000 / fps));
   REC.timer = setInterval(recTimeUI, 500);
   $('#recMic').textContent = mic ? '' : '🔇';
+  if (withMic && mic && !stream.getAudioTracks().length) toast('صدای میکروفون به فیلم اضافه نشد');
   $('#recPause').textContent = 'مکث'; $('#recBar').classList.remove('paused');
   document.body.classList.add('recording'); recTimeUI(); updateUI();
   toast(micNote || (mic ? 'ضبط فیلم و صدا شروع شد' : 'ضبط فیلم شروع شد'), null, null, micNote ? 6000 : 2500);
@@ -1669,12 +1726,81 @@ function recPause() {
   else if (mr.state === 'paused') { mr.resume(); REC.t0 = performance.now(); $('#recPause').textContent = 'مکث'; $('#recBar').classList.remove('paused'); }
   recTimeUI();
 }
-function recStop() { const mr = REC.mr; if (!mr) return; try { if (mr.state !== 'inactive') mr.stop(); } catch (_) { recSave(); } }
+function recStop() { const mr = REC.mr; if (!mr) return; REC.durMs = recElapsed(); try { if (mr.state !== 'inactive') mr.stop(); } catch (_) { recSave(); } }
+function fixWebmDuration(b, ms) {
+  // در فیلم WebM ضبط‌شده، بخش Info مدت ندارد؛ عنصر Duration را اضافه یا درست می‌کنیم
+  const vlen = x => { for (let n = 1; n <= 8; n++) if (x & (0x80 >> (n - 1))) return n; return 0; };
+  const readId = i => { const n = vlen(b[i]); let v = 0; for (let k = 0; k < n; k++) v = v * 256 + b[i + k]; return { v, n }; };
+  const readSize = i => { const n = vlen(b[i]); let v = b[i] & (0xff >> n), unk = v === (0xff >> n); for (let k = 1; k < n; k++) { v = v * 256 + b[i + k]; if (b[i + k] !== 0xff) unk = false; } return { v, n, unk }; };
+  let i = 0;
+  const h = readId(0); if (h.v !== 0x1A45DFA3) return null;
+  const hs = readSize(h.n); i = h.n + hs.n + hs.v;
+  const sg = readId(i); if (sg.v !== 0x18538067) return null;
+  const ss = readSize(i + sg.n); let j = i + sg.n + ss.n; const segEnd = ss.unk ? b.length : j + ss.v;
+  while (j < segEnd) {
+    const id = readId(j), sz = readSize(j + id.n), ds = j + id.n + sz.n;
+    if (id.v === 0x1549A966) {                       // Info
+      let k = ds, scale = 1000000; const end = ds + sz.v, parts = [];
+      while (k < end) {
+        const cid = readId(k), cs = readSize(k + cid.n), cd = k + cid.n + cs.n;
+        if (cid.v === 0x2AD7B1) { let v = 0; for (let q = 0; q < cs.v; q++) v = v * 256 + b[cd + q]; scale = v || scale; }
+        if (cid.v !== 0x4489) parts.push(b.subarray(k, cd + cs.v));   // مدت قبلی (اگر بود) کنار گذاشته می‌شود
+        k = cd + cs.v;
+      }
+      const dur = new Uint8Array(11); dur[0] = 0x44; dur[1] = 0x89; dur[2] = 0x88;
+      new DataView(dur.buffer).setFloat64(3, ms * 1e6 / scale);
+      const bodyLen = parts.reduce((a, p) => a + p.length, 0) + dur.length;
+      const head = new Uint8Array(4 + 8); head.set([0x15, 0x49, 0xA9, 0x66], 0); head[4] = 0x01;
+      let L = bodyLen; for (let q = 11; q >= 5; q--) { head[q] = L & 0xff; L = Math.floor(L / 256); }
+      const out = new Uint8Array(j + head.length + bodyLen + (b.length - end));
+      out.set(b.subarray(0, j), 0); let o = j; out.set(head, o); o += head.length;
+      for (const p of parts) { out.set(p, o); o += p.length; }
+      out.set(dur, o); o += dur.length; out.set(b.subarray(end), o);
+      if (!ss.unk) return null;                       // اندازهٔ Segment معلوم باشد، دست نمی‌زنیم
+      return out;
+    }
+    if (sz.unk) break;
+    j = ds + sz.v;
+  }
+  return null;
+}
+function fixMp4Duration(b, ms) {
+  const dv = new DataView(b.buffer, b.byteOffset, b.byteLength);
+  const box = (i) => { let sz = dv.getUint32(i), h = 8; if (sz === 1) { sz = Number(dv.getBigUint64(i + 8)); h = 16; } if (sz === 0) sz = b.length - i; return { sz, h, t: String.fromCharCode(b[i + 4], b[i + 5], b[i + 6], b[i + 7]) }; };
+  const setDur = (o, v1, val) => { val = Math.round(val); if (v1) dv.setBigUint64(o, BigInt(val)); else dv.setUint32(o, Math.min(val, 0xffffffff)); };
+  let i = 0, done = false, movTs = 1000;
+  while (i + 8 <= b.length) {
+    const B = box(i);
+    if (B.sz < 8) break;
+    if (B.t === 'moov') {
+      const walk = (s, e) => {
+        let j = s;
+        while (j + 8 <= e) {
+          const C = box(j); if (C.sz < 8) break;
+          const o = j + C.h, v1 = b[o] === 1;
+          if (C.t === 'mvhd') { movTs = dv.getUint32(o + (v1 ? 20 : 12)) || 1000; setDur(o + (v1 ? 24 : 16), v1, ms * movTs / 1000); done = true; }
+          else if (C.t === 'tkhd') setDur(o + (v1 ? 28 : 20), v1, ms * movTs / 1000);
+          else if (C.t === 'mdhd') { const ts = dv.getUint32(o + (v1 ? 20 : 12)) || 1000; setDur(o + (v1 ? 24 : 16), v1, ms * ts / 1000); }
+          else if (C.t === 'mehd') setDur(o + 4, v1, ms * movTs / 1000);
+          else if (C.t === 'trak' || C.t === 'mdia' || C.t === 'mvex') walk(o, j + C.sz);
+          j += C.sz;
+        }
+      };
+      walk(i + B.h, i + B.sz);
+      break;
+    }
+    i += B.sz;
+  }
+  return done;
+}
 async function recSave() {
   clearInterval(REC.tick); clearInterval(REC.timer);
   if (REC.mic) REC.mic.getTracks().forEach(t => t.stop());
   if (REC.stream) REC.stream.getTracks().forEach(t => t.stop());
-  const blob = new Blob(REC.chunks, { type: REC.type.split(';')[0] || 'video/webm' });
+  let blob = new Blob(REC.chunks, { type: REC.type.split(';')[0] || 'video/webm' });
+  // فیلم ضبط‌شده در هدرش مدت درست ندارد (مثلاً ۱۰ ثانیه نشان می‌دهد)؛ مدت واقعی را در آن می‌نویسیم
+  if (REC.ext === 'webm' && REC.durMs > 0 && blob.size) { try { const b = new Uint8Array(await blob.arrayBuffer()); const f = fixWebmDuration(b, REC.durMs); if (f) blob = new Blob([f], { type: blob.type }); } catch (_) {} }
+  if (REC.ext === 'mp4' && REC.durMs > 0 && blob.size) { try { const b = new Uint8Array(await blob.arrayBuffer()); if (fixMp4Duration(b, REC.durMs)) blob = new Blob([b], { type: blob.type }); } catch (_) {} }
   REC.mr = null; REC.chunks = []; REC.mic = null; REC.stream = null;
   document.body.classList.remove('recording'); updateUI();
   if (!blob.size) { toast('چیزی ضبط نشد'); return; }
@@ -1749,7 +1875,7 @@ function serialize() {
   const pages = state.pages.map(p => { p.objects.forEach(o => { if (o.t === 'i') used.add(o.a); }); return { id: p.id, bg: p.bg, objects: p.objects, curtain: p.curtain, view: p.view, src: p.src || null }; });
   const assets = {}; for (const id of used) if (state.assets[id]) assets[id] = state.assets[id];
   return { app: 'takhte-hooshmand', v: 1, board: state.board, cur: state.cur, pages, assets,
-    settings: { tool: state.tool, color: state.color, penW: state.penW, hlW: state.hlW, erW: state.erW, shape: state.shape, zoomLock: state.zoomLock, penOnly: !!state.penOnly, smooth: state.smooth, zwLineH: zw.lineH, zwDir: zw.dir, shrinkF: shrink.f, flowLvl: flow.lvl, txtSize: state.txtSize } };
+    settings: { tool: state.tool, color: state.color, penW: state.penW, hlW: state.hlW, erW: state.erW, shape: state.shape, polyN: state.polyN || 5, zoomLock: state.zoomLock, penOnly: !!state.penOnly, smooth: state.smooth, zwLineH: zw.lineH, zwDir: zw.dir, shrinkF: shrink.f, flowLvl: flow.lvl, txtSize: state.txtSize } };
 }
 function loadData(d) {
   if (!d || d.app !== 'takhte-hooshmand' || !Array.isArray(d.pages) || !d.pages.length) throw new Error('bad');
@@ -1760,6 +1886,8 @@ function loadData(d) {
   for (const k of ['color', 'penW', 'hlW', 'erW', 'shape', 'zoomLock', 'txtSize', 'penOnly', 'smooth']) if (st[k] !== undefined) state[k] = st[k];
   if (st.flowLvl >= 0 && st.flowLvl <= 2) flow.lvl = st.flowLvl | 0;
   if (st.shrinkF > 0 && st.shrinkF < 1) shrink.f = +st.shrinkF;
+  if (st.polyN >= 3 && st.polyN <= 10) state.polyN = st.polyN | 0;
+  if (!SHAPES.includes(state.shape)) state.shape = 'line';
   if (st.zwLineH) zw.lineH = clamp(+st.zwLineH, 40, 320); if (st.zwDir === 'rtl' || st.zwDir === 'ltr') zw.dir = st.zwDir;
   state.cur = clamp(d.cur | 0, 0, state.pages.length - 1);
   setTool(['pen', 'hl', 'eraser', 'select', 'shape', 'laser', 'text'].includes(st.tool) ? st.tool : 'pen');
